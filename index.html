@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Pro 2D/3D Floor Planner - Fixed</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Segoe UI', sans-serif; background: #f0f0f2; }
+        #top-bar { position: absolute; top: 20px; left: 20px; z-index: 100; display: flex; gap: 10px; }
+        #controls-panel {
+            position: absolute; top: 20px; right: 20px; width: 220px;
+            background: white; padding: 20px; border-radius: 12px;
+            box-shadow: 0 5px 20px rgba(0,0,0,0.2); display: none; z-index: 100;
+        }
+        button { padding: 10px 15px; cursor: pointer; border: none; border-radius: 5px; background: #3498db; color: white; font-weight: bold; }
+        .input-group { margin-bottom: 12px; }
+        label { display: block; font-size: 11px; color: #777; margin-bottom: 5px; }
+        input { width: 100%; }
+        #mode-tag { position: absolute; bottom: 20px; left: 20px; background: #333; color: white; padding: 5px 15px; border-radius: 20px; font-size: 12px; }
+        .del-btn { background: #e74c3c; width: 100%; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+    <div id="top-bar">
+        <button id="viewBtn">Switch to 2D</button>
+        <button id="addBtn" style="background: #2ecc71;">+ Add Wall/Box</button>
+    </div>
+
+    <div id="controls-panel">
+        <h3 style="margin:0 0 15px 0; font-size: 16px;">Edit Article</h3>
+        <div class="input-group"><label>Color</label><input type="color" id="objColor"></div>
+        <div class="input-group"><label>Width (Length)</label><input type="range" id="objW" min="0.5" max="15" step="0.1"></div>
+        <div class="input-group"><label>Height</label><input type="range" id="objH" min="0.1" max="10" step="0.1"></div>
+        <div class="input-group"><label>Depth (Thickness)</label><input type="range" id="objD" min="0.2" max="10" step="0.1"></div>
+        <button class="del-btn" id="delBtn">Delete</button>
+    </div>
+
+    <div id="mode-tag">Mode: 3D View</div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/DragControls.js"></script>
+
+    <script>
+        let scene, camera, renderer, orbit, drag, selectedObj = null;
+        let is2D = false;
+        let objects = [];
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xf0f0f2);
+
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(10, 10, 10);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            document.body.appendChild(renderer.domElement);
+
+            // Lighting
+            scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+            let sun = new THREE.DirectionalLight(0xffffff, 0.6);
+            sun.position.set(10, 20, 10);
+            sun.castShadow = true;
+            scene.add(sun);
+
+            // Grid & Floor
+            scene.add(new THREE.GridHelper(50, 50));
+            let floor = new THREE.Mesh(new THREE.PlaneGeometry(50, 50), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+            floor.rotation.x = -Math.PI/2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Orbit Controls
+            orbit = new THREE.OrbitControls(camera, renderer.domElement);
+            orbit.enableDamping = true;
+
+            // Drag Controls
+            setupDrag();
+
+            // Event Listeners
+            document.getElementById('addBtn').onclick = addBox;
+            document.getElementById('viewBtn').onclick = toggleMode;
+            document.getElementById('delBtn').onclick = deleteObj;
+            
+            // Interaction with UI
+            ['objColor', 'objW', 'objH', 'objD'].forEach(id => {
+                document.getElementById(id).oninput = updateObj;
+            });
+
+            window.addEventListener('mousedown', onMouseDown);
+            addBox(); // Add first item
+        }
+
+        function setupDrag() {
+            if(drag) drag.dispose();
+            drag = new THREE.DragControls(objects, camera, renderer.domElement);
+            drag.addEventListener('dragstart', () => orbit.enabled = false);
+            drag.addEventListener('dragend', () => orbit.enabled = true);
+        }
+
+        function addBox() {
+            let geo = new THREE.BoxGeometry(2, 2, 2);
+            let mat = new THREE.MeshStandardMaterial({ color: Math.random() * 0xffffff });
+            let mesh = new THREE.Mesh(geo, mat);
+            mesh.position.set(Math.random()*5, 1, Math.random()*5);
+            mesh.castShadow = true;
+            scene.add(mesh);
+            objects.push(mesh);
+            setupDrag(); // Refresh drag targets
+            select(mesh);
+        }
+
+        function onMouseDown(e) {
+            let mouse = new THREE.Vector2((e.clientX/window.innerWidth)*2-1, -(e.clientY/window.innerHeight)*2+1);
+            let ray = new THREE.Raycaster();
+            ray.setFromCamera(mouse, camera);
+            let hits = ray.intersectObjects(objects);
+            if(hits.length > 0) select(hits[0].object);
+            else if(e.target.tagName === 'CANVAS') deselect();
+        }
+
+        function select(obj) {
+            deselect();
+            selectedObj = obj;
+            selectedObj.material.emissive.setHex(0x222222);
+            document.getElementById('controls-panel').style.display = 'block';
+            
+            // Update UI with values
+            document.getElementById('objColor').value = '#' + obj.material.color.getHexString();
+            document.getElementById('objW').value = obj.scale.x * 2;
+            document.getElementById('objH').value = obj.scale.y * 2;
+            document.getElementById('objD').value = obj.scale.z * 2;
+        }
+
+        function deselect() {
+            objects.forEach(o => o.material.emissive.setHex(0x000000));
+            selectedObj = null;
+            document.getElementById('controls-panel').style.display = 'none';
+        }
+
+        function updateObj() {
+            if(!selectedObj) return;
+            selectedObj.material.color.set(document.getElementById('objColor').value);
+            let w = document.getElementById('objW').value;
+            let h = document.getElementById('objH').value;
+            let d = document.getElementById('objD').value;
+            selectedObj.scale.set(w/2, h/2, d/2);
+            selectedObj.position.y = h/2; // Grounded
+        }
+
+        function deleteObj() {
+            if(!selectedObj) return;
+            scene.remove(selectedObj);
+            objects.splice(objects.indexOf(selectedObj), 1);
+            deselect();
+            setupDrag();
+        }
+
+        function toggleMode() {
+            is2D = !is2D;
+            if(is2D) {
+                camera.position.set(0, 35, 0);
+                orbit.enableRotate = false;
+                document.getElementById('viewBtn').innerText = "Switch to 3D";
+                document.getElementById('mode-tag').innerText = "Mode: 2D Plan View";
+            } else {
+                camera.position.set(10, 10, 10);
+                orbit.enableRotate = true;
+                document.getElementById('viewBtn').innerText = "Switch to 2D";
+                document.getElementById('mode-tag').innerText = "Mode: 3D View";
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            orbit.update();
+            renderer.render(scene, camera);
+        }
+
+        init();
+        animate();
+        window.onresize = () => {
+            camera.aspect = window.innerWidth/window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        };
+    </script>
+</body>
+</html>
